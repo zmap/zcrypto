@@ -343,7 +343,11 @@ func (c *Certificate) Verify(opts VerifyOptions) (current, expired, never []Cert
 		return
 	}
 
-	current, expired, never = FilterByDate(chains, opts.CurrentTime)
+	now := opts.CurrentTime
+	if now.IsZero() {
+		now = time.Now()
+	}
+	current, expired, never = FilterByDate(chains, now)
 	if len(current) == 0 {
 		if len(expired) > 0 {
 			err = CertificateInvalidError{c, Expired}
@@ -633,8 +637,10 @@ func FilterByDate(chains []CertificateChain, now time.Time) (current, expired, n
 			lowerBound = later(lowerBound, c.NotBefore)
 			upperBound = earlier(upperBound, c.NotAfter)
 		}
-		valid := lowerBound.Before(now) && upperBound.After(now)
-		wasValid := lowerBound.Before(upperBound)
+		// RFC 5280 section 4.1.2.5: the validity period runs from notBefore
+		// through notAfter, inclusive.
+		valid := !lowerBound.After(now) && !upperBound.Before(now)
+		wasValid := !lowerBound.After(upperBound)
 		if valid && !wasValid {
 			// Math/logic tells us this is impossible.
 			panic("valid && !wasValid should not be possible")
