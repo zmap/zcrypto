@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1163,5 +1164,64 @@ func TestNonMinimalEncodedOID(t *testing.T) {
 	_, err = Unmarshal(h, &oid)
 	if err == nil {
 		t.Fatalf("accepted non-minimally encoded oid")
+	}
+}
+
+func TestParsingMemoryConsumption(t *testing.T) {
+	// A syntactically valid DER SEQUENCE of 2.5 million empty SEQUENCEs
+	// (5 MB). Each empty SEQUENCE is two bytes of input but a 56 byte
+	// element of the result, so a successful parse would yield 140 MB. The
+	// first element cannot be parsed into the struct below, so the parse
+	// must fail without allocating a slice for all the elements first.
+	const numElements = 2_500_000
+	der := bytes.Repeat([]byte{0x30, 0x00}, numElements)
+	der = append([]byte{0x30, 0x83, byte(len(der) >> 16), byte(len(der) >> 8), byte(len(der))}, der...)
+
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	memBefore := m.TotalAlloc
+
+	var out []struct {
+		Id       []int
+		Critical bool `asn1:"optional"`
+		Value    []byte
+	}
+	_, err := Unmarshal(der, &out)
+	if err == nil {
+		t.Fatalf("Unmarshal of a sequence of empty sequences succeeded")
+	}
+
+	runtime.ReadMemStats(&m)
+	memDiff := m.TotalAlloc - memBefore
+
+	// The up front allocation is capped at 10 MiB.
+	if memDiff > 10<<21 {
+		t.Errorf("Too much memory allocated while parsing %d bytes of DER: %v MiB", len(der), memDiff/1024/1024)
+	}
+}
+
+func TestLargeSequenceOf(t *testing.T) {
+	// More elements than the up front allocation limit (10 MiB of ints),
+	// to check that growing the slice with append gives the right result.
+	const numElements = 1_500_000
+	body := make([]byte, 0, 3*numElements)
+	want := make([]int, numElements)
+	for i := range want {
+		want[i] = i % 100
+		body = append(body, 0x02, 0x01, byte(want[i]))
+	}
+	der := append([]byte{0x30, 0x83, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+
+	var got []int
+	rest, err := Unmarshal(der, &got)
+	if err != nil {
+		t.Fatalf("Unmarshal failed: %s", err)
+	}
+	if len(rest) != 0 {
+		t.Errorf("%d bytes left over", len(rest))
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sequence of %d integers not parsed correctly (got %d elements)", numElements, len(got))
 	}
 }
