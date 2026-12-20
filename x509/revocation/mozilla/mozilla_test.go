@@ -1,6 +1,9 @@
 package mozilla_test
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zmap/zcrypto/encoding/asn1"
 	"github.com/zmap/zcrypto/x509"
+	"github.com/zmap/zcrypto/x509/pkix"
 	"github.com/zmap/zcrypto/x509/revocation/mozilla"
 )
 
@@ -121,4 +126,20 @@ func TestFetchRemote(t *testing.T) {
 	set2, err := mozilla.FetchAndParse()
 	require.NoError(t, err)
 	assert.NotNil(t, set2.IssuerLists)
+}
+
+// OneCRL stores "schema" and "last_modified" as Unix times in milliseconds,
+// which do not fit in an int on 32-bit platforms.
+func TestEntryUnmarshalTimestamps(t *testing.T) {
+	issuer, err := asn1.Marshal(pkix.Name{CommonName: "Test CA"}.ToRDNSequence())
+	require.NoError(t, err)
+	record := fmt.Sprintf(
+		`{"id":"1","issuerName":%q,"serialNumber":"AQ==","enabled":true,"schema":1527680137883,"last_modified":1766000000123}`,
+		base64.StdEncoding.EncodeToString(issuer),
+	)
+
+	var entry mozilla.Entry
+	require.NoError(t, json.Unmarshal([]byte(record), &entry))
+	assert.Equal(t, int64(1527680137), entry.Schema.Unix())
+	assert.Equal(t, int64(1766000000), entry.LastModified.Unix())
 }
