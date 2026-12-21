@@ -7,6 +7,8 @@ package x509
 import (
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -412,6 +414,90 @@ func testVerify(t *testing.T) {
 
 func TestGoVerify(t *testing.T) {
 	testVerify(t)
+}
+
+func TestHostnameErrorMessage(t *testing.T) {
+	ipSANs := func(n int) []net.IP {
+		ips := make([]net.IP, n)
+		for i := range ips {
+			ips[i] = net.IPv4(10, 0, byte(i>>8), byte(i))
+		}
+		return ips
+	}
+	dnsSANs := func(n int) []string {
+		names := make([]string, n)
+		for i := range names {
+			names[i] = fmt.Sprintf("host%d.example", i)
+		}
+		return names
+	}
+	joinIPs := func(ips []net.IP) string {
+		s := make([]string, len(ips))
+		for i, ip := range ips {
+			s[i] = ip.String()
+		}
+		return strings.Join(s, ", ")
+	}
+	sanExtension := []pkix.Extension{{Id: oidExtensionSubjectAltName}}
+
+	tests := []struct {
+		name string
+		cert Certificate
+		host string
+		want string
+	}{
+		{
+			name: "one IP SAN",
+			cert: Certificate{IPAddresses: ipSANs(1)},
+			host: "1.2.3.4",
+			want: "x509: certificate is valid for 10.0.0.0, not 1.2.3.4",
+		},
+		{
+			name: "99 IP SANs are all listed",
+			cert: Certificate{IPAddresses: ipSANs(99)},
+			host: "1.2.3.4",
+			want: "x509: certificate is valid for " + joinIPs(ipSANs(99)) + ", not 1.2.3.4",
+		},
+		{
+			name: "100 IP SANs are counted",
+			cert: Certificate{IPAddresses: ipSANs(100)},
+			host: "1.2.3.4",
+			want: "x509: certificate is valid for 100 IP SANs, but none matched 1.2.3.4",
+		},
+		{
+			name: "no names",
+			cert: Certificate{Extensions: sanExtension},
+			host: "example.com",
+			want: "x509: certificate is not valid for any names, but wanted to match example.com",
+		},
+		{
+			name: "99 DNS SANs are all listed",
+			cert: Certificate{Extensions: sanExtension, DNSNames: dnsSANs(99)},
+			host: "example.com",
+			want: "x509: certificate is valid for " + strings.Join(dnsSANs(99), ", ") + ", not example.com",
+		},
+		{
+			name: "100 DNS SANs are counted",
+			cert: Certificate{Extensions: sanExtension, DNSNames: dnsSANs(100)},
+			host: "example.com",
+			want: "x509: certificate is valid for 100 names, but none matched example.com",
+		},
+		{
+			name: "common name without SAN extension",
+			cert: Certificate{Subject: pkix.Name{CommonName: "cn.example"}},
+			host: "example.com",
+			want: "x509: certificate is valid for cn.example, not example.com",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cert := tc.cert
+			got := HostnameError{Certificate: &cert, Host: tc.host}.Error()
+			if got != tc.want {
+				t.Errorf("HostnameError.Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func chainToDebugString(chain []*Certificate) string {
