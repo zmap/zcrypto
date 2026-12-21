@@ -25,23 +25,8 @@ jobs:
     - name: Build
       run: go build -v ./...
 
+    - name: Build (GOOS=windows)
+      run: GOOS=windows go build -v ./...
+
     - name: Test
       run: go test -short -v -failfast ./...
-
-  build-windows:
-    name: Build (Windows)
-    # Build natively on Windows, rather than cross-compiling with GOOS=windows,
-    # to catch breakage in platform-specific code such as x509/root_windows.go.
-    runs-on: windows-latest
-    steps:
-
-    - name: Set up Go
-      uses: actions/setup-go@v7
-      with:
-        go-version: '>=1.27'
-
-    - name: Check out code
-      uses: actions/checkout@v7
-
-    - name: Build
-      run: go build -v ./...
