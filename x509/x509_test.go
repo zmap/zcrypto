@@ -32,6 +32,7 @@ import (
 	"github.com/zmap/zcrypto/dsa"
 	"github.com/zmap/zcrypto/encoding/asn1"
 	"github.com/zmap/zcrypto/rsa"
+	"github.com/zmap/zcrypto/x509/ct"
 	"github.com/zmap/zcrypto/x509/pkix"
 
 	"crypto/mldsa"
@@ -1969,6 +1970,81 @@ func TestParseSignedCertificateTimestampListErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseSignedCertificateTimestampListUnknownVersion(t *testing.T) {
+	logID := make([]byte, 32)
+	for i := range logID {
+		logID[i] = byte(i)
+	}
+	// A well-formed RFC 6962 v1 SCT: version, log ID, timestamp, empty
+	// extensions, and a DigitallySigned signature.
+	v1 := []byte{byte(ct.V1)}
+	v1 = append(v1, logID...)
+	v1 = append(v1, 0, 0, 0, 0, 0, 0, 0, 1) // timestamp 1
+	v1 = append(v1, 0, 0)                   // extensions length 0
+	v1 = append(v1, 4, 3, 0, 1, 0xAA)       // hash alg, sig alg, sig length 1, sig byte
+	// An entry with a non-v1 first octet, e.g. a TransItem witness (0x3E).
+	unknown := []byte{0x3E, 0x01, 0x02, 0x03}
+
+	build := func(entries ...[]byte) pkix.Extension {
+		var payload []byte
+		for _, e := range entries {
+			payload = append(payload, byte(len(e)>>8), byte(len(e)))
+			payload = append(payload, e...)
+		}
+		raw := append([]byte{byte(len(payload) >> 8), byte(len(payload))}, payload...)
+		value, err := asn1.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkix.Extension{Value: value}
+	}
+
+	t.Run("unknown version only", func(t *testing.T) {
+		out := &Certificate{}
+		if err := parseSignedCertificateTimestampList(out, build(unknown)); err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		if len(out.SignedCertificateTimestampList) != 0 {
+			t.Errorf("expected no v1 SCTs, got %d", len(out.SignedCertificateTimestampList))
+		}
+		if len(out.UnknownSignedCertificateTimestamps) != 1 {
+			t.Fatalf("expected 1 unknown entry, got %d", len(out.UnknownSignedCertificateTimestamps))
+		}
+		if !bytes.Equal(out.UnknownSignedCertificateTimestamps[0], unknown) {
+			t.Errorf("unknown entry = %x, want %x", out.UnknownSignedCertificateTimestamps[0], unknown)
+		}
+	})
+
+	t.Run("v1 followed by unknown version", func(t *testing.T) {
+		out := &Certificate{}
+		if err := parseSignedCertificateTimestampList(out, build(v1, unknown)); err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		if len(out.SignedCertificateTimestampList) != 1 {
+			t.Fatalf("expected 1 v1 SCT, got %d", len(out.SignedCertificateTimestampList))
+		}
+		if out.SignedCertificateTimestampList[0].LogID != ct.SHA256Hash(logID) {
+			t.Errorf("v1 SCT log ID = %x, want %x", out.SignedCertificateTimestampList[0].LogID, logID)
+		}
+		if len(out.UnknownSignedCertificateTimestamps) != 1 || !bytes.Equal(out.UnknownSignedCertificateTimestamps[0], unknown) {
+			t.Errorf("unknown entries = %x, want [%x]", out.UnknownSignedCertificateTimestamps, unknown)
+		}
+	})
+
+	t.Run("unknown version followed by v1", func(t *testing.T) {
+		out := &Certificate{}
+		if err := parseSignedCertificateTimestampList(out, build(unknown, v1)); err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		if len(out.SignedCertificateTimestampList) != 1 {
+			t.Fatalf("expected 1 v1 SCT, got %d", len(out.SignedCertificateTimestampList))
+		}
+		if len(out.UnknownSignedCertificateTimestamps) != 1 || !bytes.Equal(out.UnknownSignedCertificateTimestamps[0], unknown) {
+			t.Errorf("unknown entries = %x, want [%x]", out.UnknownSignedCertificateTimestamps, unknown)
+		}
+	})
 }
 
 func TestParseCert(t *testing.T) {

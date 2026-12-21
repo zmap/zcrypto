@@ -95,8 +95,8 @@ type record struct {
 	Subject      string `json:"subject,omitempty"`
 	PubKeyHash   string `json:"pubKeyHash,omitempty"`
 	Enabled      bool   `json:"enabled"`
-	Schema       int    `json:"schema"`
-	LastModified int    `json:"last_modified"`
+	Schema       int64  `json:"schema"`
+	LastModified int64  `json:"last_modified"`
 	Details      struct {
 		Who     string `json:"who"`
 		Created string `json:"created"`
@@ -127,9 +127,9 @@ func (entry *Entry) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &aux); err != nil {
 		return err
 	}
-	schemaSeconds := int64(aux.Schema) / 1000
+	schemaSeconds := aux.Schema / 1000
 	schema := time.Unix(schemaSeconds, 0)
-	lastModifiedSeconds := int64(aux.LastModified) / 1000
+	lastModifiedSeconds := aux.LastModified / 1000
 	lastModified := time.Unix(lastModifiedSeconds, 0)
 
 	var createdAt *time.Time
