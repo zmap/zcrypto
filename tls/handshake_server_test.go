@@ -1703,6 +1703,43 @@ func TestGetConfigForClient(t *testing.T) {
 	}
 }
 
+// A Config returned by GetConfigForClient with SessionTicketsDisabled set must not stay
+// read-locked after the handshake: SetSessionTicketKeys takes the write lock and would block
+// forever, and with it every later handshake that uses the same Config.
+func TestGetConfigForClientSessionTicketsDisabledUnlocks(t *testing.T) {
+	disabled := testConfig.Clone()
+	disabled.SessionTicketsDisabled = true
+
+	serverConfig := testConfig.Clone()
+	serverConfig.GetConfigForClient = func(*ClientHelloInfo) (*Config, error) {
+		return disabled, nil
+	}
+	clientConfig := testConfig.Clone()
+
+	c, s := localPipe(t)
+	done := make(chan error, 1)
+	go func() {
+		defer s.Close()
+		done <- Server(s, serverConfig).Handshake()
+	}()
+	clientErr := Client(c, clientConfig).Handshake()
+	c.Close()
+	if serverErr := <-done; serverErr != nil || clientErr != nil {
+		t.Fatalf("handshake failed: server: %v, client: %v", serverErr, clientErr)
+	}
+
+	set := make(chan struct{})
+	go func() {
+		disabled.SetSessionTicketKeys([][32]byte{{1}})
+		close(set)
+	}()
+	select {
+	case <-set:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetSessionTicketKeys blocked: the Config returned by GetConfigForClient is still read-locked")
+	}
+}
+
 func TestCloseServerConnectionOnIdleClient(t *testing.T) {
 	clientConn, serverConn := localPipe(t)
 	server := Server(serverConn, testConfig.Clone())
