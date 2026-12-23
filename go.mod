@@ -4,7 +4,7 @@ require (
 	github.com/cloudflare/circl v1.6.5
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
-	github.com/weppos/publicsuffix-go v0.50.5-0.20261219100423-ba5e096c09bd
+	github.com/weppos/publicsuffix-go v0.50.5-0.20261222135627-a70aadf6d1b2
 	github.com/zmap/zcertificate v0.0.1
 	golang.org/x/crypto v0.59.0
 )
