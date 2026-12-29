@@ -753,9 +753,21 @@ func (ka *dheKeyAgreement) processServerKeyExchange(config *Config, clientHello 
 	return ka.verifyError
 }
 
+// maxDHPrimeBits is the largest server-chosen DHE prime for which the client
+// computes its key share. The prime comes from the ServerKeyExchange message
+// and can be up to 65535 bytes long, and the cost of the two modular
+// exponentiations below grows with the cube of its size: a 32768-bit prime
+// takes tens of seconds of CPU. The limit is the one OpenSSL applies
+// (OPENSSL_DH_MAX_MODULUS_BITS). The server's parameters are already in the
+// handshake log when the handshake stops here.
+const maxDHPrimeBits = 10000
+
 func (ka *dheKeyAgreement) generateClientKeyExchange(config *Config, clientHello *clientHelloMsg, cert *x509.Certificate) ([]byte, *clientKeyExchangeMsg, error) {
 	if ka.p == nil || ka.g == nil || ka.yTheirs == nil {
 		return nil, nil, errors.New("missing ServerKeyExchange message")
+	}
+	if ka.p.BitLen() > maxDHPrimeBits {
+		return nil, nil, errors.New("tls: server's Diffie-Hellman prime is too large")
 	}
 
 	xOurs, err := rand.Int(config.rand(), ka.p)
