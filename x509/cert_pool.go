@@ -33,8 +33,9 @@ func (s *CertPool) cert(n int) (*Certificate, error) {
 // findVerifiedParents attempts to find certificates in s which have signed the
 // given certificate. If any candidates were rejected then errCert will be set
 // to one of them, arbitrarily, and err will contain the reason that it was
-// rejected.
-func (s *CertPool) findVerifiedParents(cert *Certificate) (parents []int, errCert *Certificate, err error) {
+// rejected. Every signature check is counted in sigChecks; once the count
+// passes maxChainSignatureChecks the search stops with errSignatureLimit.
+func (s *CertPool) findVerifiedParents(cert *Certificate, sigChecks *int) (parents []int, errCert *Certificate, err error) {
 	if s == nil {
 		return
 	}
@@ -48,6 +49,11 @@ func (s *CertPool) findVerifiedParents(cert *Certificate) (parents []int, errCer
 	}
 
 	for _, c := range candidates {
+		*sigChecks++
+		if *sigChecks > maxChainSignatureChecks {
+			err = errSignatureLimit
+			return
+		}
 		if err = cert.CheckSignatureFrom(s.certs[c]); err == nil {
 			cert.ValidSignature = true
 			parents = append(parents, c)
