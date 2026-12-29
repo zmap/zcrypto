@@ -190,6 +190,13 @@ var errNotParsed = errors.New("x509: missing ASN.1 contents; use ParseCertificat
 
 const maxIntermediateCount = 10
 
+// maxChainSignatureChecks is the most signature checks a single Verify call
+// makes while it builds chains. Without it a pool of intermediates that share
+// one subject and one key costs a quadratic number of checks (CVE-2018-16875).
+const maxChainSignatureChecks = 100
+
+var errSignatureLimit = errors.New("x509: signature check attempts limit reached while verifying certificate chain")
+
 // VerifyOptions contains parameters for Certificate.Verify. It's a structure
 // because other PKIX verification APIs have ended up needing many options.
 type VerifyOptions struct {
@@ -320,7 +327,8 @@ func (c *Certificate) Verify(opts VerifyOptions) (current, expired, never []Cert
 	if opts.Roots.Contains(c) {
 		candidateChains = append(candidateChains, CertificateChain{c})
 	} else {
-		candidateChains, err = c.buildChains(make(map[int][]CertificateChain), CertificateChain{c}, &opts)
+		sigChecks := 0
+		candidateChains, err = c.buildChains(make(map[int][]CertificateChain), CertificateChain{c}, &sigChecks, &opts)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -384,7 +392,7 @@ func appendToFreshChain(chain []*Certificate, cert *Certificate) []*Certificate 
 // the certificate being validated (chain[0] = c), and end at a root. It
 // enforces that all intermediates can sign certificates, and checks signatures.
 // It does not enforce expiration.
-func (c *Certificate) buildChains(cache map[int][]CertificateChain, currentChain CertificateChain, opts *VerifyOptions) (chains []CertificateChain, err error) {
+func (c *Certificate) buildChains(cache map[int][]CertificateChain, currentChain CertificateChain, sigChecks *int, opts *VerifyOptions) (chains []CertificateChain, err error) {
 
 	// If the certificate being validated is a root, add the chain of length one
 	// containing just the root. Only do this on the first call to buildChains,
@@ -398,7 +406,7 @@ func (c *Certificate) buildChains(cache map[int][]CertificateChain, currentChain
 	}
 
 	// Find roots that signed c and have matching SKID/AKID and Subject/Issuer.
-	possibleRoots, failedRoot, rootErr := opts.Roots.findVerifiedParents(c)
+	possibleRoots, failedRoot, rootErr := opts.Roots.findVerifiedParents(c, sigChecks)
 
 	// If any roots are parents of c, create new chain for each one of them.
 	for _, rootNum := range possibleRoots {
@@ -415,7 +423,7 @@ func (c *Certificate) buildChains(cache map[int][]CertificateChain, currentChain
 	// The root chains of length N+1 are now "done". Now we'll look for any
 	// intermediates that issue this certificate, meaning that any chain to a root
 	// through these intermediates is at least length N+2.
-	possibleIntermediates, failedIntermediate, intermediateErr := opts.Intermediates.findVerifiedParents(c)
+	possibleIntermediates, failedIntermediate, intermediateErr := opts.Intermediates.findVerifiedParents(c, sigChecks)
 
 	for _, intermediateNum := range possibleIntermediates {
 		intermediate := opts.Intermediates.certs[intermediateNum]
@@ -436,14 +444,19 @@ func (c *Certificate) buildChains(cache map[int][]CertificateChain, currentChain
 		// that part separately.
 		childChains, ok := cache[intermediateNum]
 		if !ok {
-			childChains, err = intermediate.buildChains(cache, currentChain.AppendToFreshChain(intermediate), opts)
+			childChains, err = intermediate.buildChains(cache, currentChain.AppendToFreshChain(intermediate), sigChecks, opts)
 			cache[intermediateNum] = childChains
+			if err == errSignatureLimit {
+				break
+			}
 		}
 		chains = append(chains, childChains...)
 	}
 
 	if len(chains) > 0 {
 		err = nil
+	} else if *sigChecks > maxChainSignatureChecks {
+		err = errSignatureLimit
 	}
 
 	if len(chains) == 0 && err == nil {
