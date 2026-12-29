@@ -200,8 +200,9 @@ type dsaSignature struct {
 type ecdsaSignature dsaSignature
 
 type AugmentedECDSA struct {
-	Pub *ecdsa.PublicKey
-	Raw asn1.BitString
+	Pub           *ecdsa.PublicKey
+	Raw           asn1.BitString
+	NamedCurveOID asn1.ObjectIdentifier
 }
 
 type validity struct {
@@ -772,7 +773,8 @@ type Certificate struct {
 
 	SelfSigned bool
 
-	SignatureAlgorithmOID asn1.ObjectIdentifier
+	SignatureAlgorithmOID        asn1.ObjectIdentifier
+	SignatureAlgorithmParameters asn1.RawValue
 
 	PublicKeyAlgorithm PublicKeyAlgorithm
 	PublicKey          any
@@ -1494,8 +1496,9 @@ func parsePublicKey(algo PublicKeyAlgorithm, keyData *publicKeyInfo) (any, error
 		}
 
 		pub := &AugmentedECDSA{
-			Pub: key,
-			Raw: keyData.PublicKey,
+			Pub:           key,
+			Raw:           keyData.PublicKey,
+			NamedCurveOID: *namedCurveOID,
 		}
 		return pub, nil
 	case Ed25519:
@@ -1765,6 +1768,7 @@ func parseCertificate(in *certificate) (*Certificate, error) {
 		GetSignatureAlgorithmFromAI(in.TBSCertificate.SignatureAlgorithm)
 
 	out.SignatureAlgorithmOID = in.TBSCertificate.SignatureAlgorithm.Algorithm
+	out.SignatureAlgorithmParameters = in.TBSCertificate.SignatureAlgorithm.Parameters
 
 	out.PublicKeyAlgorithm =
 		getPublicKeyAlgorithmFromOID(in.TBSCertificate.PublicKey.Algorithm.Algorithm)
