@@ -46,10 +46,8 @@ func (aux *AuxOID) Equal(other *AuxOID) bool {
 }
 
 // MarshalJSON implements the json.Marshaler interface
-func (aux *AuxOID) MarshalJSON() ([]byte, error) {
-	var oid asn1.ObjectIdentifier
-	oid = []int(*aux)
-	return json.Marshal(oid.String())
+func (aux AuxOID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(asn1.ObjectIdentifier(aux).String())
 }
 
 // UnmarshalJSON implements the json.Unmarshaler interface

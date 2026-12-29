@@ -99,8 +99,18 @@ func (k *KeyUsage) UnmarshalJSON(b []byte) error {
 // JSONSignatureAlgorithm is the intermediate type
 // used when marshaling a PublicKeyAlgorithm out to JSON.
 type JSONSignatureAlgorithm struct {
-	Name string      `json:"name,omitempty"`
-	OID  pkix.AuxOID `json:"oid"`
+	Name             string                `json:"name,omitempty"`
+	OID              pkix.AuxOID           `json:"oid"`
+	RSAPSSParameters *JSONRSAPSSParameters `json:"rsa_pss_parameters,omitempty"`
+}
+
+// JSONRSAPSSParameters includes only explicitly encoded RSA-PSS parameters.
+type JSONRSAPSSParameters struct {
+	HashOID      pkix.AuxOID `json:"hash_oid,omitempty"`
+	MGFOID       pkix.AuxOID `json:"mgf_oid,omitempty"`
+	MGFHashOID   pkix.AuxOID `json:"mgf_hash_oid,omitempty"`
+	SaltLength   *int        `json:"salt_length,omitempty"`
+	TrailerField *int        `json:"trailer_field,omitempty"`
 }
 
 // MarshalJSON implements the json.Marshaler interface
@@ -168,12 +178,78 @@ func (c *Certificate) jsonifySignatureAlgorithm() JSONSignatureAlgorithm {
 	for idx := range c.SignatureAlgorithmOID {
 		aux.OID[idx] = c.SignatureAlgorithmOID[idx]
 	}
+	aux.RSAPSSParameters = c.jsonifyRSAPSSParameters()
 	return aux
 }
 
+func (c *Certificate) jsonifyRSAPSSParameters() *JSONRSAPSSParameters {
+	if !c.SignatureAlgorithmOID.Equal(oidSignatureRSAPSS) {
+		return nil
+	}
+	decode := func(data []byte, value any) bool {
+		rest, err := asn1.Unmarshal(data, value)
+		return err == nil && len(rest) == 0
+	}
+	var sequence asn1.RawValue
+	if !decode(c.SignatureAlgorithmParameters.FullBytes, &sequence) ||
+		sequence.Class != asn1.ClassUniversal || sequence.Tag != asn1.TagSequence || !sequence.IsCompound {
+		return nil
+	}
+	j := &JSONRSAPSSParameters{}
+	var seen [4]bool
+	for remaining := sequence.Bytes; len(remaining) != 0; {
+		var field asn1.RawValue
+		rest, err := asn1.Unmarshal(remaining, &field)
+		if err != nil {
+			// Later field boundaries are unknown; retain earlier observations.
+			break
+		}
+		remaining = rest
+		if field.Class != asn1.ClassContextSpecific || !field.IsCompound ||
+			field.Tag < 0 || field.Tag >= len(seen) || seen[field.Tag] {
+			continue
+		}
+		seen[field.Tag] = true
+		switch field.Tag {
+		case 0, 1:
+			var algorithm pkix.AlgorithmIdentifier
+			if !decode(field.Bytes, &algorithm) || len(algorithm.Algorithm) == 0 {
+				continue
+			}
+			oid := pkix.AuxOID(algorithm.Algorithm)
+			if field.Tag == 0 {
+				j.HashOID = oid
+				continue
+			}
+			j.MGFOID = oid
+			if algorithm.Algorithm.Equal(oidMGF1) {
+				var hash pkix.AlgorithmIdentifier
+				if decode(algorithm.Parameters.FullBytes, &hash) && len(hash.Algorithm) != 0 {
+					j.MGFHashOID = pkix.AuxOID(hash.Algorithm)
+				}
+			}
+		case 2, 3:
+			var value int
+			if !decode(field.Bytes, &value) {
+				continue
+			}
+			if field.Tag == 2 {
+				j.SaltLength = &value
+			} else {
+				j.TrailerField = &value
+			}
+		}
+	}
+	if len(sequence.Bytes) != 0 && len(j.HashOID) == 0 && len(j.MGFOID) == 0 &&
+		j.SaltLength == nil && j.TrailerField == nil {
+		return nil
+	}
+	return j
+}
+
 type auxPublicKeyAlgorithm struct {
-	Name string       `json:"name,omitempty"`
-	OID  *pkix.AuxOID `json:"oid,omitempty"`
+	Name string      `json:"name,omitempty"`
+	OID  pkix.AuxOID `json:"oid,omitempty"`
 }
 
 var publicKeyNameToAlgorithm = map[string]PublicKeyAlgorithm{
@@ -247,16 +323,17 @@ func (v *validity) UnmarshalJSON(b []byte) error {
 // ECDSA public key into one field for use in JSONCertificate.
 // Uses default JSON marshal and unmarshal methods
 type ECDSAPublicKeyJSON struct {
-	B      []byte `json:"b"`
-	Curve  string `json:"curve"`
-	Gx     []byte `json:"gx"`
-	Gy     []byte `json:"gy"`
-	Length int    `json:"length"`
-	N      []byte `json:"n"`
-	P      []byte `json:"p"`
-	Pub    []byte `json:"pub,omitempty"`
-	X      []byte `json:"x"`
-	Y      []byte `json:"y"`
+	B        []byte      `json:"b"`
+	Curve    string      `json:"curve"`
+	CurveOID pkix.AuxOID `json:"curve_oid,omitempty"`
+	Gx       []byte      `json:"gx"`
+	Gy       []byte      `json:"gy"`
+	Length   int         `json:"length"`
+	N        []byte      `json:"n"`
+	P        []byte      `json:"p"`
+	Pub      []byte      `json:"pub,omitempty"`
+	X        []byte      `json:"x"`
+	Y        []byte      `json:"y"`
 }
 
 // DSAPublicKeyJSON - used to condense several fields from a
@@ -311,16 +388,17 @@ func GetECDSAPublicKeyJSON(key *ecdsa.PublicKey) *ECDSAPublicKeyJSON {
 func GetAugmentedECDSAPublicKeyJSON(key *AugmentedECDSA) *ECDSAPublicKeyJSON {
 	params := key.Pub.Params()
 	return &ECDSAPublicKeyJSON{
-		P:      params.P.Bytes(),
-		N:      params.N.Bytes(),
-		B:      params.B.Bytes(),
-		Gx:     params.Gx.Bytes(),
-		Gy:     params.Gy.Bytes(),
-		X:      key.Pub.X.Bytes(),
-		Y:      key.Pub.Y.Bytes(),
-		Curve:  key.Pub.Curve.Params().Name,
-		Length: key.Pub.Curve.Params().BitSize,
-		Pub:    key.Raw.Bytes,
+		P:        params.P.Bytes(),
+		N:        params.N.Bytes(),
+		B:        params.B.Bytes(),
+		Gx:       params.Gx.Bytes(),
+		Gy:       params.Gy.Bytes(),
+		X:        key.Pub.X.Bytes(),
+		Y:        key.Pub.Y.Bytes(),
+		Curve:    key.Pub.Curve.Params().Name,
+		CurveOID: pkix.AuxOID(key.NamedCurveOID),
+		Length:   key.Pub.Curve.Params().BitSize,
+		Pub:      key.Raw.Bytes,
 	}
 }
 
@@ -346,8 +424,9 @@ func GetMLDSA87PublicKeyJSON(key *mldsa.PublicKey) *MLDSAPublicKeyJSON {
 // into json output format for JSONCertificate
 func (c *Certificate) jsonifySubjectKey() JSONSubjectKeyInfo {
 	j := JSONSubjectKeyInfo{
-		KeyAlgorithm:    c.PublicKeyAlgorithm,
-		SPKIFingerprint: c.SPKIFingerprint,
+		KeyAlgorithm:          c.PublicKeyAlgorithm,
+		SPKIFingerprint:       c.SPKIFingerprint,
+		publicKeyAlgorithmOID: c.PublicKeyAlgorithmOID,
 	}
 
 	switch key := c.PublicKey.(type) {
@@ -376,19 +455,7 @@ func (c *Certificate) jsonifySubjectKey() JSONSubjectKeyInfo {
 			Length: key.Curve.Params().BitSize,
 		}
 	case *AugmentedECDSA:
-		params := key.Pub.Params()
-		j.ECDSAPublicKey = &ECDSAPublicKeyJSON{
-			P:      params.P.Bytes(),
-			N:      params.N.Bytes(),
-			B:      params.B.Bytes(),
-			Gx:     params.Gx.Bytes(),
-			Gy:     params.Gy.Bytes(),
-			X:      key.Pub.X.Bytes(),
-			Y:      key.Pub.Y.Bytes(),
-			Curve:  key.Pub.Curve.Params().Name,
-			Length: key.Pub.Curve.Params().BitSize,
-			Pub:    key.Raw.Bytes,
-		}
+		j.ECDSAPublicKey = GetAugmentedECDSAPublicKeyJSON(key)
 	case *mldsa.PublicKey:
 		switch key.Parameters() {
 		case mldsa.MLDSA44():
@@ -410,17 +477,29 @@ func (c *Certificate) jsonifySubjectKey() JSONSubjectKeyInfo {
 
 // JSONSubjectKeyInfo - used to condense several fields from x509.Certificate
 // related to the subject public key into one field within JSONCertificate
-// Unfortunately, this struct cannot have its own Marshal method since it
-// needs information from multiple fields in x509.Certificate
 type JSONSubjectKeyInfo struct {
-	KeyAlgorithm     PublicKeyAlgorithm     `json:"key_algorithm"`
-	RSAPublicKey     *jsonKeys.RSAPublicKey `json:"rsa_public_key,omitempty"`
-	DSAPublicKey     *DSAPublicKeyJSON      `json:"dsa_public_key,omitempty"`
-	ECDSAPublicKey   *ECDSAPublicKeyJSON    `json:"ecdsa_public_key,omitempty"`
-	MLDSA44PublicKey *MLDSAPublicKeyJSON    `json:"mldsa44_public_key,omitempty"`
-	MLDSA65PublicKey *MLDSAPublicKeyJSON    `json:"mldsa65_public_key,omitempty"`
-	MLDSA87PublicKey *MLDSAPublicKeyJSON    `json:"mldsa87_public_key,omitempty"`
-	SPKIFingerprint  CertificateFingerprint `json:"fingerprint_sha256"`
+	KeyAlgorithm          PublicKeyAlgorithm     `json:"key_algorithm"`
+	RSAPublicKey          *jsonKeys.RSAPublicKey `json:"rsa_public_key,omitempty"`
+	DSAPublicKey          *DSAPublicKeyJSON      `json:"dsa_public_key,omitempty"`
+	ECDSAPublicKey        *ECDSAPublicKeyJSON    `json:"ecdsa_public_key,omitempty"`
+	MLDSA44PublicKey      *MLDSAPublicKeyJSON    `json:"mldsa44_public_key,omitempty"`
+	MLDSA65PublicKey      *MLDSAPublicKeyJSON    `json:"mldsa65_public_key,omitempty"`
+	MLDSA87PublicKey      *MLDSAPublicKeyJSON    `json:"mldsa87_public_key,omitempty"`
+	SPKIFingerprint       CertificateFingerprint `json:"fingerprint_sha256"`
+	publicKeyAlgorithmOID asn1.ObjectIdentifier
+}
+
+// MarshalJSON retains the original SPKI algorithm OID alongside the display name.
+func (j JSONSubjectKeyInfo) MarshalJSON() ([]byte, error) {
+	type subjectKeyInfo JSONSubjectKeyInfo
+	algorithm := auxPublicKeyAlgorithm{
+		Name: j.KeyAlgorithm.String(),
+		OID:  pkix.AuxOID(j.publicKeyAlgorithmOID),
+	}
+	return json.Marshal(struct {
+		KeyAlgorithm auxPublicKeyAlgorithm `json:"key_algorithm"`
+		*subjectKeyInfo
+	}{KeyAlgorithm: algorithm, subjectKeyInfo: (*subjectKeyInfo)(&j)})
 }
 
 // JSONSignature - used to condense several fields from x509.Certificate
