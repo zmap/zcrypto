@@ -11,6 +11,36 @@ import (
 	"github.com/zmap/zcrypto/encoding/asn1"
 )
 
+func TestAuxOIDJSON(t *testing.T) {
+	type record struct {
+		OID AuxOID `json:"oid,omitempty"`
+	}
+	oid := AuxOID{1, 2, 3, 4, 5}
+	tests := []struct {
+		name     string
+		value    any
+		expected string
+	}{
+		{"value", oid, `"1.2.3.4.5"`},
+		{"pointer", &oid, `"1.2.3.4.5"`},
+		{"record-value", record{OID: oid}, `{"oid":"1.2.3.4.5"}`},
+		{"record-pointer", &record{OID: oid}, `{"oid":"1.2.3.4.5"}`},
+		{"nil-omitted", record{}, `{}`},
+		{"empty-omitted", record{OID: AuxOID{}}, `{}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			data, err := json.Marshal(test.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != test.expected {
+				t.Errorf("expected %s, got %s", test.expected, data)
+			}
+		})
+	}
+}
+
 func TestAttributeTypeValueJSON(t *testing.T) {
 	tests := []struct {
 		atv      AttributeTypeAndValue

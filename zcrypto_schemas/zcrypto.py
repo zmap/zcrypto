@@ -204,6 +204,9 @@ ECDSAPublicKey = SubRecordType({
     "x": IndexedBinary(),
     "y": IndexedBinary(),
     "curve": Enum(values=["P-224", "P-256", "P-384", "P-521"]),
+    "curve_oid": OID(required=False, doc="Named-curve OID as encoded in the certificate's SPKI parameters. "\
+                                       "Omitted when the original OID is unavailable.",
+                     validation_policy="warn"),
     "length": Unsigned16BitInteger(),
     # schema conflict in censys prod cert index
     # "asn1_oid":OID(),
@@ -333,23 +336,36 @@ ExtendedKeyUsage = SubRecordType({
     "unknown": ListOf(OID(), doc="A list of the raw OBJECT IDENTIFIERs of any EKUs not recognized by the application."),
 }, category="Extended Key Usage", validation_policy="warn")
 
-# x509/json.go: auxPublicKeyAlgorithm (via PublicKeyAlgorithm)
+# x509/json.go: auxPublicKeyAlgorithm (via JSONSubjectKeyInfo)
 PublicKeyAlgorithm = SubRecordType({
     "name": String(doc="Name of public key type, e.g., RSA or ECDSA. "\
                        "More information is available the named SubRecord "\
                        "(e.g., RSAPublicKey())."),
-    "oid": OID(doc="OID of the public key on the certificate. "\
+    "oid": OID(doc="SPKI algorithm OID as encoded in the certificate. "\
                    "This is helpful when an unknown type is present. "\
-                   "This field is reserved and not currently populated.",
+                   "Omitted when the original algorithm OID is unavailable.",
                validation_policy="warn")
 })
 
-# x509/json.go: auxSignatureAlgorithm (via SignatureAlgorithm)
+# x509/json.go: JSONRSAPSSParameters
+RSAPSSParameters = SubRecordType({
+    "hash_oid": OID(required=False, doc="The explicitly encoded RSA-PSS message hash algorithm OID."),
+    "mgf_oid": OID(required=False, doc="The explicitly encoded mask-generation algorithm OID."),
+    "mgf_hash_oid": OID(required=False, doc="The MGF1 hash algorithm OID; omitted for other mask-generation algorithms."),
+    "salt_length": Signed64BitInteger(required=False, doc="The explicitly encoded RSA-PSS salt length in bytes."),
+    "trailer_field": Signed64BitInteger(required=False, doc="The explicitly encoded RSA-PSS trailer field identifier."),
+}, doc="Explicitly encoded RSA-PSS signature parameters. ASN.1 defaults are not synthesized.")
+
+# x509/json.go: JSONSignatureAlgorithm
 SignatureAlgorithm = SubRecordType({
     "name": String(doc="Name of signature algorithm, e.g., SHA1-RSA or "\
                        "ECDSA-SHA512. Unknown algorithms get an integer id."),
     "oid": OID(doc="The OBJECT IDENTIFIER of the signature algorithm, in "\
-                   "dotted-decimal notation.", validation_policy="warn")
+                   "dotted-decimal notation.", validation_policy="warn"),
+    "rsa_pss_parameters": RSAPSSParameters(required=False,
+        doc="RSA-PSS parameters from the certificate signature AlgorithmIdentifier. "\
+            "Undecodable fields are omitted independently. Omitted for other algorithms "\
+            "or when no parameter metadata can be decoded."),
 })
 
 # x509/extensions.go: type SubjAuthKeyId []byte (but, its MarshalJSON returns json.Marshal(hex.EncodeToString(kid)))
