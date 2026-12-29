@@ -26,7 +26,7 @@ const (
 func CheckOCSP(ctx context.Context, c *x509.Certificate, issuer *x509.Certificate) (isRevoked bool, info *RevocationInfo, e error) {
 	if issuer == nil {
 		// get issuer certificate from OCSP info
-		if c.IssuingCertificateURL == nil {
+		if len(c.IssuingCertificateURL) == 0 {
 			return false, nil, errors.New("This certificate does not list an issuing party")
 		}
 
@@ -47,6 +47,9 @@ func CheckOCSP(ctx context.Context, c *x509.Certificate, issuer *x509.Certificat
 		return false, nil, errors.New("failed to construct OCSP request" + err.Error())
 	}
 
+	if len(c.OCSPServer) == 0 {
+		return false, nil, errors.New("This certificate does not list an OCSP server")
+	}
 	requestReader := bytes.NewReader(ocspRequestBytes)
 	ocspRespBytes, err := httpPost(ctx, c.OCSPServer[0], ocspReqContentType, ocspResContentType, requestReader)
 	if err != nil {
@@ -78,6 +81,9 @@ func CheckOCSP(ctx context.Context, c *x509.Certificate, issuer *x509.Certificat
 // single call to CheckCRL!).
 func CheckCRL(ctx context.Context, c *x509.Certificate, certList *pkix.CertificateList) (isRevoked bool, info *RevocationInfo, err error) {
 	if certList == nil {
+		if len(c.CRLDistributionPoints) == 0 {
+			return false, nil, errors.New("This certificate does not list a CRL distribution point")
+		}
 		certList, err = GetCRL(ctx, c.CRLDistributionPoints[0])
 	}
 	if err != nil {
