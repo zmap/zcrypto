@@ -37,11 +37,12 @@ type keyAgreementAuthentication interface {
 // signedKeyAgreement signs the ServerKeyExchange parameters with the
 // server's private key.
 type signedKeyAgreement struct {
-	version uint16
-	sigType uint8
-	raw     []byte
-	valid   bool
-	sh      SigAndHash
+	version         uint16
+	sigType         uint8
+	raw             []byte
+	valid           bool
+	sh              SigAndHash
+	signatureScheme *uint16
 }
 
 func (ka *signedKeyAgreement) signParameters(config *Config, cert *Certificate, clientHello *clientHelloMsg, hello *serverHelloMsg, params []byte) (*serverKeyExchangeMsg, error) {
@@ -190,6 +191,10 @@ func (ka *signedKeyAgreement) verifyParameters(config *Config, clientHello *clie
 		return digest, errors.New("unknown ECDHE signature algorithm")
 	}
 	ka.valid = true
+	if ka.version == VersionTLS12 {
+		scheme := uint16(ka.sh.Hash)<<8 | uint16(ka.sh.Signature)
+		ka.signatureScheme = &scheme
+	}
 	return digest, nil
 }
 
@@ -572,10 +577,11 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 	ka.ckx.ciphertext[0] = byte(len(ourPublicKey))
 	copy(ka.ckx.ciphertext[1:], ourPublicKey)
 
+	var signatureAlgorithm SignatureScheme
 	var sigType uint8
 	var sigHash crypto.Hash
 	if ka.version >= VersionTLS12 {
-		signatureAlgorithm := SignatureScheme(sig[0])<<8 | SignatureScheme(sig[1])
+		signatureAlgorithm = SignatureScheme(sig[0])<<8 | SignatureScheme(sig[1])
 		sig = sig[2:]
 		if len(sig) < 2 {
 			return errServerKeyExchange
@@ -627,6 +633,12 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 
 	if ka.verifyError != nil {
 		return errors.New("tls: invalid signature by the server certificate: " + ka.verifyError.Error())
+	}
+	if ka.version == VersionTLS12 {
+		if auth, ok := ka.auth.(*signedKeyAgreement); ok {
+			scheme := uint16(signatureAlgorithm)
+			auth.signatureScheme = &scheme
+		}
 	}
 	return nil
 }

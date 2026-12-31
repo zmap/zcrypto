@@ -117,6 +117,12 @@ type Finished struct {
 	VerifyData []byte `json:"verify_data"`
 }
 
+// CertificateVerify records the signature scheme from a verified TLS 1.3 server
+// CertificateVerify message. Its presence does not imply a completed handshake.
+type CertificateVerify struct {
+	SignatureScheme uint16 `json:"signature_scheme"`
+}
+
 // SessionTicket represents the new session ticket sent by the server to the
 // client
 type SessionTicket struct {
@@ -145,16 +151,17 @@ type KeyMaterial struct {
 // ServerHandshake stores all of the messages sent by the server during a standard TLS Handshake.
 // It implements zgrab.EventData interface
 type ServerHandshake struct {
-	ClientHello        *ClientHello       `json:"client_hello,omitempty" zgrab:"debug"`
-	ServerHello        *ServerHello       `json:"server_hello,omitempty"`
-	ServerCertificates *Certificates      `json:"server_certificates,omitempty"`
-	ServerKeyExchange  *ServerKeyExchange `json:"server_key_exchange,omitempty"`
-	ClientKeyExchange  *ClientKeyExchange `json:"client_key_exchange,omitempty"`
-	ClientFinished     *Finished          `json:"client_finished,omitempty"`
-	SessionTicket      *SessionTicket     `json:"session_ticket,omitempty"`
-	ServerFinished     *Finished          `json:"server_finished,omitempty"`
-	KeyMaterial        *KeyMaterial       `json:"key_material,omitempty"`
-	Alert              *Alert             `json:"alert,omitempty"`
+	ClientHello             *ClientHello       `json:"client_hello,omitempty" zgrab:"debug"`
+	ServerHello             *ServerHello       `json:"server_hello,omitempty"`
+	ServerCertificates      *Certificates      `json:"server_certificates,omitempty"`
+	ServerCertificateVerify *CertificateVerify `json:"server_certificate_verify,omitempty"`
+	ServerKeyExchange       *ServerKeyExchange `json:"server_key_exchange,omitempty"`
+	ClientKeyExchange       *ClientKeyExchange `json:"client_key_exchange,omitempty"`
+	ClientFinished          *Finished          `json:"client_finished,omitempty"`
+	SessionTicket           *SessionTicket     `json:"session_ticket,omitempty"`
+	ServerFinished          *Finished          `json:"server_finished,omitempty"`
+	KeyMaterial             *KeyMaterial       `json:"key_material,omitempty"`
+	Alert                   *Alert             `json:"alert,omitempty"`
 }
 
 // MarshalJSON implements the json.Marshler interface
