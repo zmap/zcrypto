@@ -120,8 +120,6 @@ func (ka *signedKeyAgreement) verifyParameters(config *Config, clientHello *clie
 		// handle SignatureAndHashAlgorithm
 		var sigAndHash []uint8
 		sigAndHash, sig = sig[:2], sig[2:]
-		scheme := uint16(sigAndHash[0])<<8 | uint16(sigAndHash[1])
-		ka.signatureScheme = &scheme
 		tls12HashId = sigAndHash[0]
 		ka.sh.Hash = tls12HashId
 		ka.sh.Signature = sigAndHash[1]
@@ -193,6 +191,10 @@ func (ka *signedKeyAgreement) verifyParameters(config *Config, clientHello *clie
 		return digest, errors.New("unknown ECDHE signature algorithm")
 	}
 	ka.valid = true
+	if ka.version == VersionTLS12 {
+		scheme := uint16(ka.sh.Hash)<<8 | uint16(ka.sh.Signature)
+		ka.signatureScheme = &scheme
+	}
 	return digest, nil
 }
 
@@ -546,12 +548,6 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 	if len(sig) < 2 {
 		return errServerKeyExchange
 	}
-	if ka.version >= VersionTLS12 {
-		if auth, ok := ka.auth.(*signedKeyAgreement); ok {
-			scheme := uint16(sig[0])<<8 | uint16(sig[1])
-			auth.signatureScheme = &scheme
-		}
-	}
 
 	if curve, ok := curveForCurveID(curveID); curveID != X25519 && !ok {
 		return errors.New("tls: server selected unsupported curve")
@@ -581,10 +577,11 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 	ka.ckx.ciphertext[0] = byte(len(ourPublicKey))
 	copy(ka.ckx.ciphertext[1:], ourPublicKey)
 
+	var signatureAlgorithm SignatureScheme
 	var sigType uint8
 	var sigHash crypto.Hash
 	if ka.version >= VersionTLS12 {
-		signatureAlgorithm := SignatureScheme(sig[0])<<8 | SignatureScheme(sig[1])
+		signatureAlgorithm = SignatureScheme(sig[0])<<8 | SignatureScheme(sig[1])
 		sig = sig[2:]
 		if len(sig) < 2 {
 			return errServerKeyExchange
@@ -636,6 +633,12 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 
 	if ka.verifyError != nil {
 		return errors.New("tls: invalid signature by the server certificate: " + ka.verifyError.Error())
+	}
+	if ka.version == VersionTLS12 {
+		if auth, ok := ka.auth.(*signedKeyAgreement); ok {
+			scheme := uint16(signatureAlgorithm)
+			auth.signatureScheme = &scheme
+		}
 	}
 	return nil
 }

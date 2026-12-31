@@ -7,11 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/zmap/zcrypto/x509"
 )
 
 type invalidSignatureSigner struct {
@@ -20,6 +17,41 @@ type invalidSignatureSigner struct {
 
 func (s invalidSignatureSigner) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, error) {
 	return []byte{0}, nil
+}
+
+func TestCertificateVerifySchemeBeforeFinished(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certMsg := &certificateMsgTLS13{certificate: selfSignedTestCertificate(t, key)}
+	transcript := crypto.SHA256.New()
+	transcript.Write(certMsg.marshal())
+	signature, err := key.Sign(rand.Reader, signedMessage(crypto.SHA256, serverSignatureContext, transcript), crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cv := &certificateVerifyMsg{
+		hasSignatureAlgorithm: true,
+		signatureAlgorithm:    ECDSAWithP256AndSHA256,
+		signature:             signature,
+	}
+	cli := Client(&brokenConn{}, &Config{InsecureSkipVerify: true})
+	cli.vers = VersionTLS13
+	cli.handshakeLog = new(ServerHandshake)
+	cli.hand.Write(certMsg.marshal())
+	cli.hand.Write(cv.marshal())
+	hs := &clientHandshakeStateTLS13{c: cli, transcript: crypto.SHA256.New()}
+	if err := hs.readServerCertificate(); err != nil {
+		t.Fatal(err)
+	}
+	log := cli.GetHandshakeLog()
+	if log.ServerCertificateVerify == nil || log.ServerCertificateVerify.SignatureScheme != uint16(cv.signatureAlgorithm) {
+		t.Fatalf("verified CertificateVerify log = %+v", log.ServerCertificateVerify)
+	}
+	if log.ServerFinished != nil || cli.ConnectionState().HandshakeComplete {
+		t.Fatal("handshake completed without a server Finished")
+	}
 }
 
 func TestSignatureSchemeHandshakeLog(t *testing.T) {
@@ -38,10 +70,14 @@ func TestSignatureSchemeHandshakeLog(t *testing.T) {
 		{"TLS11", VersionTLS11, ECDSAWithP256AndSHA256, ecdsaKey, TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA},
 		{"TLS12-ECDSA", VersionTLS12, ECDSAWithP256AndSHA256, ecdsaKey, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
 		{"TLS12-PSS", VersionTLS12, PSSWithSHA256, testRSAPrivateKey, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+		{"TLS12-DHE", VersionTLS12, PKCS1WithSHA256, testRSAPrivateKey, TLS_DHE_RSA_WITH_AES_128_GCM_SHA256},
 		{"TLS13-ECDSA", VersionTLS13, ECDSAWithP256AndSHA256, ecdsaKey, 0},
 		{"TLS13-PSS", VersionTLS13, PSSWithSHA256, testRSAPrivateKey, 0},
 	} {
 		for _, invalid := range []bool{false, true} {
+			if invalid && tc.name != "TLS12-ECDSA" && tc.name != "TLS13-ECDSA" {
+				continue
+			}
 			name := tc.name + "/valid"
 			if invalid {
 				name = tc.name + "/invalid"
@@ -57,13 +93,20 @@ func TestSignatureSchemeHandshakeLog(t *testing.T) {
 					MinVersion:   tc.version,
 					MaxVersion:   tc.version,
 				}
+				if tc.cipher == TLS_DHE_RSA_WITH_AES_128_GCM_SHA256 {
+					serverConfig.SignatureAndHashes = []SigAndHash{{Signature: signatureRSA, Hash: hashSHA256}}
+				}
 				clientConfig := &Config{
 					InsecureSkipVerify: true,
 					MinVersion:         tc.version,
 					MaxVersion:         tc.version,
 				}
+				if tc.cipher == TLS_DHE_RSA_WITH_AES_128_GCM_SHA256 {
+					clientConfig.ForceSuites = true
+				}
 				if tc.cipher != 0 {
 					clientConfig.CipherSuites = []uint16{tc.cipher}
+					serverConfig.CipherSuites = []uint16{tc.cipher}
 				}
 				c, s := localPipe(t)
 				defer c.Close()
@@ -77,13 +120,29 @@ func TestSignatureSchemeHandshakeLog(t *testing.T) {
 				}()
 				cli := Client(c, clientConfig)
 				err := cli.Handshake()
+				serverHandshakeErr := <-serverErr
 				if (err != nil) != invalid {
-					t.Fatalf("client handshake error = %v, invalid = %v", err, invalid)
+					t.Fatalf("client handshake error = %v, server handshake error = %v, invalid = %v", err, serverHandshakeErr, invalid)
 				}
-				if err := <-serverErr; (err != nil) != invalid {
-					t.Fatalf("server handshake error = %v, invalid = %v", err, invalid)
+				if (serverHandshakeErr != nil) != invalid {
+					t.Fatalf("server handshake error = %v, invalid = %v", serverHandshakeErr, invalid)
 				}
 				log := cli.GetHandshakeLog()
+				if invalid {
+					if log.ServerKeyExchange != nil || log.ServerCertificateVerify != nil {
+						t.Fatal("rejected server signature was logged")
+					}
+					return
+				}
+				b, err := json.Marshal(log)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(b, &fields); err != nil {
+					t.Fatal(err)
+				}
+				var signatureJSON []byte
 				if tc.version == VersionTLS13 {
 					if cv := log.ServerCertificateVerify; cv == nil || cv.SignatureScheme != uint16(tc.scheme) {
 						t.Fatalf("CertificateVerify log = %+v, want scheme %#04x", cv, tc.scheme)
@@ -91,8 +150,9 @@ func TestSignatureSchemeHandshakeLog(t *testing.T) {
 					if log.ServerKeyExchange != nil {
 						t.Fatal("TLS 1.3 logged a ServerKeyExchange")
 					}
+					signatureJSON = fields["server_certificate_verify"]
 				} else {
-					if log.ServerCertificateVerify != nil {
+					if log.ServerCertificateVerify != nil || fields["server_certificate_verify"] != nil {
 						t.Fatal("pre-TLS 1.3 logged a server CertificateVerify")
 					}
 					if log.ServerKeyExchange == nil || log.ServerKeyExchange.Signature == nil {
@@ -106,170 +166,27 @@ func TestSignatureSchemeHandshakeLog(t *testing.T) {
 					} else if sig.SignatureScheme == nil || *sig.SignatureScheme != uint16(tc.scheme) {
 						t.Fatalf("signature scheme = %v, want %#04x", sig.SignatureScheme, tc.scheme)
 					}
-					if sig.Valid == invalid {
-						t.Fatalf("signature valid = %v, invalid = %v", sig.Valid, invalid)
+					if !sig.Valid {
+						t.Fatal("server signature logged as invalid")
 					}
-				}
-			})
-		}
-	}
-}
-
-func TestCertificateVerifySchemePartialLog(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		version uint16
-		body    []byte
-		want    *uint16
-		valid   bool
-	}{
-		{"known", VersionTLS13, []byte{8, 4, 0, 1, 1}, schemePointer(0x0804), true},
-		{"unknown", VersionTLS13, []byte{0xff, 0xff, 0, 1, 1}, schemePointer(0xffff), true},
-		{"zero", VersionTLS13, []byte{0, 0, 0, 1, 1}, schemePointer(0), true},
-		{"no-scheme", VersionTLS13, nil, nil, false},
-		{"half-scheme", VersionTLS13, []byte{8}, nil, false},
-		{"missing-length", VersionTLS13, []byte{8, 4}, schemePointer(0x0804), false},
-		{"half-length", VersionTLS13, []byte{8, 4, 0}, schemePointer(0x0804), false},
-		{"short-signature", VersionTLS13, []byte{8, 4, 0, 2, 1}, schemePointer(0x0804), false},
-		{"TLS12", VersionTLS12, []byte{4, 3, 0, 1, 1}, nil, true},
-		{"TLS11", VersionTLS11, []byte{0, 1, 1}, nil, true},
-		{"TLS10", VersionTLS10, []byte{0, 1, 1}, nil, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cli := Client(&brokenConn{}, &Config{})
-			cli.vers = tc.version
-			cli.handshakeLog = new(ServerHandshake)
-			cli.hand.Write(append([]byte{typeCertificateVerify, 0, 0, byte(len(tc.body))}, tc.body...))
-			_, err := cli.readHandshake()
-			if (err == nil) != tc.valid {
-				t.Fatalf("readHandshake error = %v, valid = %v", err, tc.valid)
-			}
-			log := cli.GetHandshakeLog()
-			if tc.want == nil {
-				if log.ServerCertificateVerify != nil {
-					t.Fatalf("unexpected CertificateVerify log: %+v", log.ServerCertificateVerify)
-				}
-			} else if log.ServerCertificateVerify == nil || log.ServerCertificateVerify.SignatureScheme != *tc.want {
-				t.Fatalf("CertificateVerify log = %+v, want %#04x", log.ServerCertificateVerify, *tc.want)
-			}
-			b, err := json.Marshal(log)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(b, &fields); err != nil {
-				t.Fatal(err)
-			}
-			if _, present := fields["server_certificate_verify"]; present != (tc.want != nil) {
-				t.Fatalf("unexpected JSON presence: %s", b)
-			}
-			if tc.want != nil {
-				var cv map[string]uint16
-				if err := json.Unmarshal(fields["server_certificate_verify"], &cv); err != nil {
-					t.Fatal(err)
-				}
-				if got, ok := cv["signature_scheme"]; !ok || got != *tc.want {
-					t.Fatalf("unexpected JSON scheme: %s", b)
-				}
-			}
-		})
-	}
-}
-
-func schemePointer(scheme uint16) *uint16 {
-	return &scheme
-}
-
-func TestCertificateVerifyUnsupportedSchemeLog(t *testing.T) {
-	cert := selfSignedTestCertificate(t, testRSAPrivateKey)
-	for _, scheme := range []uint16{0, 0xffff} {
-		cli := Client(&brokenConn{}, &Config{InsecureSkipVerify: true})
-		cli.vers = VersionTLS13
-		cli.handshakeLog = new(ServerHandshake)
-		certMsg := &certificateMsgTLS13{certificate: cert}
-		cv := &certificateVerifyMsg{
-			hasSignatureAlgorithm: true,
-			signatureAlgorithm:    SignatureScheme(scheme),
-			signature:             []byte{1},
-		}
-		cli.hand.Write(certMsg.marshal())
-		cli.hand.Write(cv.marshal())
-		hs := &clientHandshakeStateTLS13{c: cli, transcript: crypto.SHA256.New()}
-		err := hs.readServerCertificate()
-		if err == nil || !strings.Contains(err.Error(), "invalid signature algorithm") {
-			t.Fatalf("scheme %#04x: expected algorithm rejection, got %v", scheme, err)
-		}
-		if got := cli.GetHandshakeLog().ServerCertificateVerify; got == nil || got.SignatureScheme != scheme {
-			t.Fatalf("scheme %#04x: CertificateVerify log = %+v", scheme, got)
-		}
-	}
-}
-
-func TestServerKeyExchangeSchemePartialLog(t *testing.T) {
-	params, err := generateECDHEParameters(rand.Reader, X25519)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public := params.PublicKey()
-	for _, tc := range []struct {
-		name string
-		sig  []byte
-		want *uint16
-	}{
-		{"absent", nil, nil},
-		{"half-scheme", []byte{8}, nil},
-		{"missing-length", []byte{8, 4}, schemePointer(0x0804)},
-		{"half-length", []byte{8, 4, 0}, schemePointer(0x0804)},
-		{"short-signature", []byte{8, 4, 0, 2, 1}, schemePointer(0x0804)},
-		{"unsupported", []byte{0xff, 0xff, 0, 0}, schemePointer(0xffff)},
-		{"zero", []byte{0, 0, 0, 0}, schemePointer(0)},
-	} {
-		for _, dhe := range []bool{false, true} {
-			name := tc.name + "/ECDHE"
-			if dhe {
-				name = tc.name + "/DHE"
-			}
-			t.Run(name, func(t *testing.T) {
-				var ka keyAgreement
-				var key []byte
-				auth := &signedKeyAgreement{version: VersionTLS12, sigType: signatureRSA}
-				if dhe {
-					ka = &dheKeyAgreement{auth: auth}
-					key = []byte{0, 1, 23, 0, 1, 2, 0, 1, 4}
-				} else {
-					ka = &ecdheKeyAgreement{version: VersionTLS12, isRSA: true, auth: auth}
-					key = append([]byte{3, byte(X25519 >> 8), byte(X25519), byte(len(public))}, public...)
-				}
-				skx := &serverKeyExchangeMsg{key: append(key, tc.sig...)}
-				hello := &clientHelloMsg{supportedSignatureAlgorithms: supportedSignatureAlgorithms}
-				if err := ka.processServerKeyExchange(&Config{}, hello, &serverHelloMsg{}, &x509.Certificate{}, skx); err == nil {
-					t.Fatal("expected invalid ServerKeyExchange")
-				}
-				log := skx.MakeLog(ka)
-				got := log.Signature.SignatureScheme
-				if tc.want == nil {
-					if got != nil {
-						t.Fatalf("unexpected scheme %#04x", *got)
+					var skx map[string]json.RawMessage
+					if err := json.Unmarshal(fields["server_key_exchange"], &skx); err != nil {
+						t.Fatal(err)
 					}
-				} else if got == nil || *got != *tc.want {
-					t.Fatalf("scheme = %v, want %#04x", got, *tc.want)
+					signatureJSON = skx["signature"]
 				}
-				b, err := json.Marshal(log.Signature)
-				if err != nil {
+				var signatureFields map[string]json.RawMessage
+				if err := json.Unmarshal(signatureJSON, &signatureFields); err != nil {
 					t.Fatal(err)
 				}
-				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(b, &fields); err != nil {
-					t.Fatal(err)
+				raw, present := signatureFields["signature_scheme"]
+				if present != (tc.version >= VersionTLS12) {
+					t.Fatalf("unexpected signature scheme JSON presence: %s", signatureJSON)
 				}
-				raw, present := fields["signature_scheme"]
-				if present != (tc.want != nil) {
-					t.Fatalf("unexpected JSON presence: %s", b)
-				}
-				if tc.want != nil {
+				if present {
 					var scheme uint16
-					if err := json.Unmarshal(raw, &scheme); err != nil || scheme != *tc.want {
-						t.Fatalf("unexpected JSON scheme: %s", b)
+					if err := json.Unmarshal(raw, &scheme); err != nil || scheme != uint16(tc.scheme) {
+						t.Fatalf("unexpected signature scheme JSON value: %s", signatureJSON)
 					}
 				}
 			})

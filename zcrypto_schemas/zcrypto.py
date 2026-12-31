@@ -703,7 +703,7 @@ ServerKeyExchange = SubRecordType({
         "type": String(),
         "valid": Boolean(),
         "signature_and_hash_type": SignatureAndHash(),
-        "signature_scheme": Unsigned16BitInteger(doc="The observed TLS 1.2 signature scheme wire value, including rejected or unknown values. Absent before TLS 1.2."),
+        "signature_scheme": Unsigned16BitInteger(doc="The signature scheme wire value for a verified TLS 1.2 server signature. Absent before TLS 1.2."),
         "tls_version": TLSVersion(),
     }),
     "signature_error": String(doc="The signature error, if one occurred."),
@@ -760,8 +760,8 @@ TLSHandshake = SubRecordType({
     }, doc="The certificates returned by the server, and their validation information."),
     "server_key_exchange": ServerKeyExchange(),
     "server_certificate_verify": SubRecord({
-        "signature_scheme": Unsigned16BitInteger(doc="The observed TLS 1.3 signature scheme wire value. Presence does not imply a well-formed message or a valid signature."),
-    }, doc="Signature scheme evidence from the server's TLS 1.3 CertificateVerify message."),
+        "signature_scheme": Unsigned16BitInteger(doc="The signature scheme wire value from a verified TLS 1.3 server CertificateVerify message."),
+    }, doc="The server's verified TLS 1.3 CertificateVerify message. Presence does not imply a completed handshake."),
     "server_finished": SubRecord({
         "verify_data": Binary(doc="Data proving that the server has the correct parameters and secret data.")
     }, doc="The server's Finished message."),

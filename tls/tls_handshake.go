@@ -117,9 +117,8 @@ type Finished struct {
 	VerifyData []byte `json:"verify_data"`
 }
 
-// CertificateVerify records the signature scheme observed in a TLS 1.3
-// CertificateVerify message. Its presence does not imply successful validation,
-// or even that the remainder of the message was well-formed.
+// CertificateVerify records the signature scheme from a verified TLS 1.3 server
+// CertificateVerify message. Its presence does not imply a completed handshake.
 type CertificateVerify struct {
 	SignatureScheme uint16 `json:"signature_scheme"`
 }

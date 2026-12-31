@@ -47,10 +47,10 @@ func (sh *SignatureAndHash) UnmarshalJSON(b []byte) error {
 // DigitalSignature represents a signature for a digitally-signed-struct in the
 // TLS record protocol. It is dependent on the version of TLS in use. In TLS
 // 1.2, the first two bytes of the signature specify the signature and hash
-// algorithms. SignatureScheme preserves this wire value when observed, even
-// if the signature is subsequently rejected. SigHashExtension retains the
-// legacy signature/hash representation. Neither field is present in TLS 1.0
-// or TLS 1.1. Raw contains the signature bytes, not the algorithm or length.
+// algorithms. SignatureScheme preserves this wire value for verified signatures.
+// SigHashExtension retains the legacy signature/hash representation.
+// Neither field is present in TLS 1.0 or TLS 1.1. Raw contains the signature
+// bytes, not the algorithm or length.
 type DigitalSignature struct {
 	Raw              []byte            `json:"raw"`
 	Type             string            `json:"type,omitempty"`
@@ -107,9 +107,6 @@ func (ka *rsaKeyAgreement) RSAParams() *jsonKeys.RSAPublicKey {
 }
 
 func (ka *ecdheKeyAgreement) ECDHParams() *jsonKeys.ECDHParams {
-	if ka.serverParams == nil {
-		return nil
-	}
 	out := new(jsonKeys.ECDHParams)
 	out.TLSCurveID = jsonKeys.TLSCurveID(ka.serverParams.CurveID())
 

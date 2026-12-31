@@ -501,6 +501,7 @@ func (hs *clientHandshakeStateTLS13) readServerCertificate() error {
 	}
 
 	hs.transcript.Write(certVerify.marshal())
+	c.handshakeLog.ServerCertificateVerify = &CertificateVerify{SignatureScheme: uint16(certVerify.signatureAlgorithm)}
 
 	return nil
 }
