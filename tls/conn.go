@@ -1087,7 +1087,13 @@ func (c *Conn) readHandshake() (any, error) {
 	// so pass in a fresh copy that won't be overwritten.
 	data = append([]byte(nil), data...)
 
-	if !m.unmarshal(data) {
+	unmarshaled := m.unmarshal(data)
+	if cv, ok := m.(*certificateVerifyMsg); ok && c.isClient && c.vers == VersionTLS13 && c.handshakeLog != nil && len(data) >= 6 {
+		// Preserve the parsed scheme even if the following signature vector is
+		// malformed, before any signature algorithm or signature validation.
+		c.handshakeLog.ServerCertificateVerify = &CertificateVerify{SignatureScheme: uint16(cv.signatureAlgorithm)}
+	}
+	if !unmarshaled {
 		return nil, c.in.setErrorLocked(c.sendAlert(AlertUnexpectedMessage))
 	}
 	return m, nil

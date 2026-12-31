@@ -47,16 +47,16 @@ func (sh *SignatureAndHash) UnmarshalJSON(b []byte) error {
 // DigitalSignature represents a signature for a digitally-signed-struct in the
 // TLS record protocol. It is dependent on the version of TLS in use. In TLS
 // 1.2, the first two bytes of the signature specify the signature and hash
-// algorithms. These are contained the TLSSignature.Raw field, but also parsed
-// out into TLSSignature.SigHashExtension. In older versions of TLS, the
-// signature and hash extension is not used, and so
-// TLSSignature.SigHashExtension will be empty. The version string is stored in
-// TLSSignature.TLSVersion.
+// algorithms. SignatureScheme preserves this wire value when observed, even
+// if the signature is subsequently rejected. SigHashExtension retains the
+// legacy signature/hash representation. Neither field is present in TLS 1.0
+// or TLS 1.1. Raw contains the signature bytes, not the algorithm or length.
 type DigitalSignature struct {
 	Raw              []byte            `json:"raw"`
 	Type             string            `json:"type,omitempty"`
 	Valid            bool              `json:"valid"`
 	SigHashExtension *SignatureAndHash `json:"signature_and_hash_type,omitempty"`
+	SignatureScheme  *uint16           `json:"signature_scheme,omitempty"`
 	Version          TLSVersion        `json:"tls_version"`
 }
 
@@ -88,10 +88,11 @@ func signatureTypeToName(sigType uint8) string {
 
 func (ka *signedKeyAgreement) Signature() *DigitalSignature {
 	out := DigitalSignature{
-		Raw:     ka.raw,
-		Type:    signatureTypeToName(ka.sigType),
-		Valid:   ka.valid,
-		Version: TLSVersion(ka.version),
+		Raw:             ka.raw,
+		Type:            signatureTypeToName(ka.sigType),
+		Valid:           ka.valid,
+		Version:         TLSVersion(ka.version),
+		SignatureScheme: ka.signatureScheme,
 	}
 	if ka.version >= VersionTLS12 {
 		out.SigHashExtension = new(SignatureAndHash)
@@ -106,6 +107,9 @@ func (ka *rsaKeyAgreement) RSAParams() *jsonKeys.RSAPublicKey {
 }
 
 func (ka *ecdheKeyAgreement) ECDHParams() *jsonKeys.ECDHParams {
+	if ka.serverParams == nil {
+		return nil
+	}
 	out := new(jsonKeys.ECDHParams)
 	out.TLSCurveID = jsonKeys.TLSCurveID(ka.serverParams.CurveID())
 

@@ -37,11 +37,12 @@ type keyAgreementAuthentication interface {
 // signedKeyAgreement signs the ServerKeyExchange parameters with the
 // server's private key.
 type signedKeyAgreement struct {
-	version uint16
-	sigType uint8
-	raw     []byte
-	valid   bool
-	sh      SigAndHash
+	version         uint16
+	sigType         uint8
+	raw             []byte
+	valid           bool
+	sh              SigAndHash
+	signatureScheme *uint16
 }
 
 func (ka *signedKeyAgreement) signParameters(config *Config, cert *Certificate, clientHello *clientHelloMsg, hello *serverHelloMsg, params []byte) (*serverKeyExchangeMsg, error) {
@@ -119,6 +120,8 @@ func (ka *signedKeyAgreement) verifyParameters(config *Config, clientHello *clie
 		// handle SignatureAndHashAlgorithm
 		var sigAndHash []uint8
 		sigAndHash, sig = sig[:2], sig[2:]
+		scheme := uint16(sigAndHash[0])<<8 | uint16(sigAndHash[1])
+		ka.signatureScheme = &scheme
 		tls12HashId = sigAndHash[0]
 		ka.sh.Hash = tls12HashId
 		ka.sh.Signature = sigAndHash[1]
@@ -542,6 +545,12 @@ func (ka *ecdheKeyAgreement) processServerKeyExchange(config *Config, clientHell
 	sig := skx.key[4+publicLen:]
 	if len(sig) < 2 {
 		return errServerKeyExchange
+	}
+	if ka.version >= VersionTLS12 {
+		if auth, ok := ka.auth.(*signedKeyAgreement); ok {
+			scheme := uint16(sig[0])<<8 | uint16(sig[1])
+			auth.signatureScheme = &scheme
+		}
 	}
 
 	if curve, ok := curveForCurveID(curveID); curveID != X25519 && !ok {
