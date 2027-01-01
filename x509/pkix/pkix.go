@@ -274,6 +274,8 @@ func (n Name) ToRDNSequence() (ret RDNSequence) {
 		ret = n.appendRDNs(ret, []string{n.CommonName}, oidCommonName)
 	}
 	ret = n.appendRDNs(ret, n.EmailAddress, oidDNEmailAddress)
+	ret = n.appendRDNs(ret, n.GivenName, oidGivenName)
+	ret = n.appendRDNs(ret, n.Surname, oidSurname)
 	ret = n.appendRDNs(ret, n.OrganizationalUnit, oidOrganizationalUnit)
 	ret = n.appendRDNs(ret, n.Organization, oidOrganization)
 	ret = n.appendRDNs(ret, n.StreetAddress, oidStreetAddress)

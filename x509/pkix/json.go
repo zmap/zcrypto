@@ -238,10 +238,14 @@ func (n *Name) UnmarshalJSON(b []byte) error {
 	n.Names = appendATV(n.Names, aux.PostalCode, oidPostalCode)
 	n.Names = appendATV(n.Names, aux.DomainComponent, oidDomainComponent)
 	n.Names = appendATV(n.Names, aux.EmailAddress, oidDNEmailAddress)
+	n.Names = appendATV(n.Names, aux.GivenName, oidGivenName)
+	n.Names = appendATV(n.Names, aux.Surname, oidSurname)
 	// EV
 	n.Names = appendATV(n.Names, aux.JurisdictionCountry, oidJurisdictionCountry)
 	n.Names = appendATV(n.Names, aux.JurisdictionLocality, oidJurisdictionLocality)
 	n.Names = appendATV(n.Names, aux.JurisdictionProvince, oidJurisdictionProvince)
+	// QWACS
+	n.Names = appendATV(n.Names, aux.OrganizationID, oidOrganizationID)
 
 	n.Names = appendATV(n.Names, aux.CommonName, oidCommonName)
 	n.Names = appendATV(n.Names, aux.SerialNumber, oidSerialNumber)
@@ -255,10 +259,15 @@ func (n *Name) UnmarshalJSON(b []byte) error {
 	n.StreetAddress = aux.StreetAddress
 	n.PostalCode = aux.PostalCode
 	n.DomainComponent = aux.DomainComponent
+	n.EmailAddress = aux.EmailAddress
+	n.GivenName = aux.GivenName
+	n.Surname = aux.Surname
 	// EV
 	n.JurisdictionCountry = aux.JurisdictionCountry
 	n.JurisdictionLocality = aux.JurisdictionLocality
 	n.JurisdictionProvince = aux.JurisdictionProvince
+	// QWACS
+	n.OrganizationIDs = aux.OrganizationID
 
 	// CommonName and SerialNumber are not arrays.
 	if len(aux.CommonName) > 0 {

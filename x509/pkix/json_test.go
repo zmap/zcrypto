@@ -203,3 +203,21 @@ func TestOtherNameJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestNameJSONRoundTrip(t *testing.T) {
+	expected := `{"common_name":["Jane Doe"],"email_address":["jane@example.com"],"given_name":["Jane"],"surname":["Doe"],"organization_id":["VATDE-123456789"]}`
+	var name Name
+	if err := json.Unmarshal([]byte(expected), &name); err != nil {
+		t.Fatal(err)
+	}
+	if len(name.Names) != 5 {
+		t.Errorf("expected 5 attributes in Names, got %v", name.Names)
+	}
+	b, err := json.Marshal(&name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); s != expected {
+		t.Errorf("expected %s, got %s", expected, s)
+	}
+}
