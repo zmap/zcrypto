@@ -1979,7 +1979,7 @@ func parseCertificate(in *certificate) (*Certificate, error) {
 						out.ExcludedDirectoryNames = append(out.ExcludedDirectoryNames, GeneralSubtreeName{Data: dn, Max: subtree.Max, Min: subtree.Min})
 					case 5:
 						var ediName pkix.EDIPartyName
-						_, err = asn1.Unmarshal(subtree.Value.Bytes, &ediName)
+						_, err = asn1.UnmarshalWithParams(subtree.Value.FullBytes, &ediName, "tag:5")
 						if err != nil {
 							if asn1.AllowPermissiveParsing {
 								continue
@@ -2004,7 +2004,7 @@ func parseCertificate(in *certificate) (*Certificate, error) {
 						}
 					case 8:
 						var id asn1.ObjectIdentifier
-						_, err = asn1.Unmarshal(subtree.Value.Bytes, &id)
+						_, err = asn1.UnmarshalWithParams(subtree.Value.FullBytes, &id, "tag:8")
 						if err != nil {
 							if asn1.AllowPermissiveParsing {
 								continue
