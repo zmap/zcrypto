@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -142,4 +143,26 @@ func TestEntryUnmarshalTimestamps(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(record), &entry))
 	assert.Equal(t, int64(1527680137), entry.Schema.Unix())
 	assert.Equal(t, int64(1766000000), entry.LastModified.Unix())
+}
+
+func TestEntryCreated(t *testing.T) {
+	issuer, err := asn1.Marshal(pkix.Name{CommonName: "Test CA"}.ToRDNSequence())
+	require.NoError(t, err)
+	created := time.Date(2017, 8, 25, 15, 1, 25, 0, time.UTC)
+
+	for value, expected := range map[string]*time.Time{
+		"2017-08-25T15:01:25Z": &created,
+		"not a date":           nil,
+		"":                     nil,
+	} {
+		record := fmt.Sprintf(
+			`{"id":"1","issuerName":%q,"serialNumber":"AQ==","details":{"created":%q}}`,
+			base64.StdEncoding.EncodeToString(issuer), value,
+		)
+
+		var entry mozilla.Entry
+		require.NoError(t, json.Unmarshal([]byte(record), &entry))
+		require.NotNil(t, entry.Details)
+		assert.Equal(t, expected, entry.Details.Created, value)
+	}
 }

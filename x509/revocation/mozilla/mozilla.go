@@ -134,8 +134,7 @@ func (entry *Entry) UnmarshalJSON(b []byte) error {
 
 	var createdAt *time.Time
 	if aux.Details.Created != "" {
-		var t time.Time
-		if err := t.UnmarshalJSON([]byte(aux.Details.Created)); err == nil {
+		if t, err := time.Parse(time.RFC3339, aux.Details.Created); err == nil {
 			createdAt = &t
 		}
 	}
